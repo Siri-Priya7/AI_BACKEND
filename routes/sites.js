@@ -108,16 +108,41 @@ router.put('/:id', async (req, res) => {
 
 router.patch('/:id', async (req, res) => {
   const { id } = req.params;
-  const { status } = req.body;
+  const { status, slug } = req.body;
   if (!['draft', 'published'].includes(status)) return res.status(400).json({ error: 'Invalid status.' });
   try {
-    const [result] = await pool.query('UPDATE sites SET status=? WHERE id=?', [status, id]);
+    // If setting to published with a slug, update slug. Otherwise just update status.
+    let query, params;
+    if (slug) {
+      query = 'UPDATE sites SET status=?, slug=? WHERE id=?';
+      params = [status, slug, id];
+    } else {
+      query = 'UPDATE sites SET status=? WHERE id=?';
+      params = [status, id];
+    }
+    
+    const [result] = await pool.query(query, params);
     if (result.affectedRows === 0) return res.status(404).json({ error: 'Website not found.' });
     const [rows] = await pool.query('SELECT * FROM sites WHERE id = ? LIMIT 1', [id]);
     return res.json({ site: formatSite(rows[0]) });
   } catch (err) {
     console.error('PATCH /api/sites/:id failed:', err);
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(400).json({ error: 'That custom URL (slug) is already taken. Please choose another.' });
+    }
     return res.status(500).json({ error: 'Could not update website.' });
+  }
+});
+
+router.get('/public/:slug', async (req, res) => {
+  const { slug } = req.params;
+  try {
+    const [rows] = await pool.query('SELECT * FROM sites WHERE slug = ? AND status = "published" LIMIT 1', [slug]);
+    if (rows.length === 0) return res.status(404).json({ error: 'Published website not found.' });
+    return res.json({ site: formatSite(rows[0]) });
+  } catch (err) {
+    console.error('GET /api/sites/public/:slug failed:', err);
+    return res.status(500).json({ error: 'Could not load published website.' });
   }
 });
 
